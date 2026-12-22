@@ -1,0 +1,7 @@
+streamlit
+edge-tts
+moviepy==1.0.3
+requests
+Pillow<10
+numpy<2
+imageio-ffmpeg
