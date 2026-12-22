@@ -5,10 +5,11 @@ import requests
 import streamlit as st
 import edge_tts
 
-from moviepy.editor import (
+from moviepy import (
     VideoFileClip,
     AudioFileClip,
     concatenate_videoclips,
+    vfx,
 )
 
 st.set_page_config(page_title="Script to Video", page_icon="🎬", layout="wide")
@@ -19,7 +20,6 @@ SIZES = {
     "Square (1:1)": (720, 720),
 }
 
-# Male voices only
 VOICES = {
     "Hindi male": "hi-IN-MadhurNeural",
     "English (US) male": "en-US-GuyNeural",
@@ -96,7 +96,6 @@ def get_clip(query, index, portrait, api_key, work_dir):
     if not video_files:
         raise RuntimeError("Pexels result mein downloadable video file nahi mili.")
 
-    # Prefer a reasonably sized file to keep free-server processing manageable.
     suitable = [f for f in video_files if f.get("width", 0) >= 700]
     chosen = min(suitable, key=lambda f: f.get("width", 99999)) if suitable else max(
         video_files, key=lambda f: f.get("width", 0)
@@ -109,8 +108,10 @@ def get_clip(query, index, portrait, api_key, work_dir):
     response = requests.get(video_url, timeout=120)
     response.raise_for_status()
     path = os.path.join(work_dir, f"clip_{index}.mp4")
+
     with open(path, "wb") as file:
         file.write(response.content)
+
     return path
 
 
@@ -126,11 +127,11 @@ def fit_clip(clip, size):
     clip_ratio = clip.w / clip.h
 
     if clip_ratio < target_ratio:
-        clip = clip.resize(width=width)
+        clip = clip.resized(width=width)
     else:
-        clip = clip.resize(height=height)
+        clip = clip.resized(height=height)
 
-    return clip.crop(
+    return clip.cropped(
         x_center=clip.w / 2,
         y_center=clip.h / 2,
         width=width,
@@ -147,7 +148,9 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
 
     try:
         for index, scene in enumerate(scenes):
-            audio_path = make_voice(scene["text"], index, voice_name, work_dir)
+            audio_path = make_voice(
+                scene["text"], index, voice_name, work_dir
+            )
             audio = AudioFileClip(audio_path)
             audio_files.append(audio)
 
@@ -158,20 +161,26 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
                 api_key,
                 work_dir,
             )
+
             source = VideoFileClip(video_path).without_audio()
             source_clips.append(source)
 
             if source.duration < audio.duration:
-                visual = source.loop(duration=audio.duration)
+                visual = source.with_effects([
+                    vfx.Loop(duration=audio.duration)
+                ])
             else:
-                visual = source.subclip(0, audio.duration)
+                visual = source.subclipped(0, audio.duration)
 
             visual = fit_clip(visual, size)
-            parts.append(visual.set_audio(audio))
+            parts.append(visual.with_audio(audio))
+
             progress_bar.progress((index + 1) / len(scenes))
 
         final_clip = concatenate_videoclips(parts, method="compose")
+
         output_path = os.path.join(work_dir, "video.mp4")
+
         final_clip.write_videofile(
             output_path,
             fps=24,
@@ -179,22 +188,30 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
             audio_codec="aac",
             logger=None,
         )
+
         return output_path, work_dir
 
     except Exception:
+        raise
+
+    finally:
         if final_clip:
-            final_clip.close()
+            try:
+                final_clip.close()
+            except Exception:
+                pass
+
         for clip in source_clips:
             try:
                 clip.close()
             except Exception:
                 pass
+
         for audio in audio_files:
             try:
                 audio.close()
             except Exception:
                 pass
-        raise
 
 
 st.title("🎬 Script to Video Studio")
@@ -217,11 +234,14 @@ if st.button("Scenes banao", type="secondary"):
         st.warning("Pehle apna script paste karo.")
     else:
         scene_texts = split_scenes(script)
+
         if len(scene_texts) > 20:
             st.warning("Free server ke liye pehle 20 scenes tak test karo.")
             scene_texts = scene_texts[:20]
+
         st.session_state["scenes"] = [
-            {"text": item, "kw": keywords(item)} for item in scene_texts
+            {"text": item, "kw": keywords(item)}
+            for item in scene_texts
         ]
 
 if st.session_state.get("scenes"):
@@ -232,35 +252,47 @@ if st.session_state.get("scenes"):
     )
 
     updated_scenes = []
+
     for index, scene in enumerate(st.session_state["scenes"]):
         col1, col2 = st.columns([5, 2])
+
         scene_text = col1.text_area(
             f"Scene {index + 1}",
             value=scene["text"],
             key=f"scene_text_{index}",
             height=90,
         )
+
         visual_keywords = col2.text_input(
             "Visual keywords",
             value=scene["kw"],
             key=f"scene_kw_{index}",
         )
-        updated_scenes.append(
-            {"text": scene_text.strip(), "kw": visual_keywords.strip()}
-        )
+
+        updated_scenes.append({
+            "text": scene_text.strip(),
+            "kw": visual_keywords.strip(),
+        })
 
     st.session_state["scenes"] = updated_scenes
 
     if st.button("Video banao", type="primary"):
         api_key = get_pexels_key()
+
         if not api_key:
-            st.error("Pexels API key nahi mili. Streamlit Secrets mein PEXELS_KEY add karo.")
+            st.error(
+                "Pexels API key nahi mili. Streamlit Secrets mein PEXELS_KEY add karo."
+            )
+
         elif not any(scene["text"] for scene in updated_scenes):
             st.error("Scenes mein text add karo.")
+
         elif any(not scene["kw"] for scene in updated_scenes):
             st.error("Har scene ke visual keywords bharna zaroori hai.")
+
         else:
             progress = st.progress(0)
+
             try:
                 with st.spinner("Video ban raha hai. Thoda waqt lag sakta hai..."):
                     output, work_dir = render_video(
@@ -270,8 +302,10 @@ if st.session_state.get("scenes"):
                         api_key,
                         progress,
                     )
+
                 st.success("Video ready hai!")
                 st.video(output)
+
                 with open(output, "rb") as video_file:
                     st.download_button(
                         "Download MP4",
@@ -279,6 +313,7 @@ if st.session_state.get("scenes"):
                         file_name="script_video.mp4",
                         mime="video/mp4",
                     )
+
             except Exception as error:
                 st.error(f"Video generate nahi hua: {error}")
                 st.info(
