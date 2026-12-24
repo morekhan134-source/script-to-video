@@ -197,40 +197,53 @@ def get_clip(query, index, portrait, api_key, work_dir):
     return clean_path
 
 
+
 async def save_voice_async(text, path, voice_name):
-    communicator = edge_tts.Communicate(text, voice_name)
+    communicator = edge_tts.Communicate(
+        text,
+        voice_name,
+        rate="+0%",
+        volume="+0%",
+    )
     await communicator.save(path)
 
 
 def make_voice(text, index, voice_name, work_dir):
+    import time
+
     path = os.path.join(work_dir, f"voice_{index}.mp3")
-    try:
-        asyncio.run(save_voice_async(text, path, voice_name))
-    except RuntimeError as error:
-        # Fallback for environments where an event loop is already active.
-        if "asyncio.run() cannot be called" not in str(error):
-            raise
-        import threading
 
-        result = {"error": None}
+    voices_to_try = [voice_name]
 
-        def worker():
+    # English male backup voice
+    if voice_name == "en-US-GuyNeural":
+        voices_to_try.append("en-GB-RyanNeural")
+
+    last_error = None
+
+    for voice in voices_to_try:
+        for attempt in range(4):
             try:
-                asyncio.run(save_voice_async(text, path, voice_name))
-            except Exception as worker_error:
-                result["error"] = worker_error
+                if os.path.exists(path):
+                    os.remove(path)
 
-        thread = threading.Thread(target=worker)
-        thread.start()
-        thread.join()
+                asyncio.run(
+                    save_voice_async(text, path, voice)
+                )
 
-        if result["error"]:
-            raise result["error"]
+                if os.path.exists(path) and os.path.getsize(path) > 1000:
+                    return path
 
-    if not os.path.exists(path) or os.path.getsize(path) == 0:
-        raise RuntimeError("Male voice audio file create nahi hui.")
+                raise RuntimeError("Audio file empty hai.")
 
-    return path
+            except Exception as error:
+                last_error = error
+                time.sleep(2 + attempt * 3)
+
+    raise RuntimeError(
+        f"Voice service baar-baar fail hui. Last error: {last_error}"
+    )
+
 
 
 def fit_clip(clip, size):
