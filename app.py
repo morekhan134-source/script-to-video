@@ -318,30 +318,7 @@ if st.session_state.get("scenes"):
                 st.error(f"Video generate nahi hua: {error}")
                 st.info(
                     "Pehle 2–4 scenes se test karo. Agar error aaye, uska screenshot bhejo."
-                )nz_temp_audio.m4a")
-
-        final_clip.write_videofile(
-            output_path,
-            fps=24,
-            codec="libx264",
-            audio_codec="aac",
-            temp_audiofile=temp_audio,
-            remove_temp=True,
-            preset="veryfast",
-            threads=2,
-            logger=None,
-        )
-
-        if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
-            raise RuntimeError("MP4 file create nahi hui. Dobara try karo.")
-
-        return output_path, work_dir
-
-    finally:
-        if final_clip:
-            try:
-                final_clip.close()
-            except Exception:
+                )           except Exception:
                 pass
 
         for clip in source_clips:
