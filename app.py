@@ -422,6 +422,133 @@ if st.session_state.get("scenes"):
             except Exception as error:
                 st.error(f"Video generate nahi hua: {error}")
                 st.info("Error aaye toh screenshot bhejo.")
+          fps=24,
+            codec="libx264",
+            audio_codec="aac",
+            temp_audiofile=temp_audio,
+            remove_temp=True,
+            preset="veryfast",
+            threads=2,
+            logger=None,
+        )
+
+        if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
+            raise RuntimeError("MP4 file create nahi hui. Dobara try karo.")
+
+        return output_path, work_dir
+
+    finally:
+        if final_clip:
+            try:
+                final_clip.close()
+            except Exception:
+                pass
+
+        for clip in source_clips:
+            try:
+                clip.close()
+            except Exception:
+                pass
+
+        for audio in audio_files:
+            try:
+                audio.close()
+            except Exception:
+                pass
+
+
+st.title("🎬 ANZ Script to Video Studio")
+st.caption(
+    "Script paste karo, scenes aur visual keywords automatically banao, "
+    "phir MP4 export karo."
+)
+
+with st.sidebar:
+    st.header("Video settings")
+    video_format = st.selectbox("Video format", list(SIZES.keys()))
+    voice_label = st.selectbox("Voice", list(VOICES.keys()))
+    st.caption("Male voice only. Captions aur background music nahi hain.")
+    st.caption("Visuals Pexels stock footage se aayenge; AI-generated video nahi.")
+    st.caption(
+        "Long scripts supported hain, lekin free server par bahut lambi "
+        "rendering timeout ho sakti hai."
+    )
+
+script = st.text_area(
+    "Apna script yahan paste karo",
+    height=240,
+    placeholder="Har sentence ko alag line mein likho...",
+)
+
+if st.button("Scenes banao", type="secondary"):
+    if not script.strip():
+        st.warning("Pehle apna script paste karo.")
+    else:
+        scene_texts = split_scenes(script)
+
+        if len(scene_texts) > 120:
+            st.warning("Free server ke liye 120 scenes tak limit rakhi gayi hai.")
+            scene_texts = scene_texts[:120]
+
+        st.session_state["scenes"] = [
+            {
+                "text": item,
+                "kw": make_visual_keywords(item),
+            }
+            for item in scene_texts
+        ]
+
+if st.session_state.get("scenes"):
+    st.subheader("Automatically prepared scenes")
+    st.caption(
+        "Keywords automatically banenge; manually edit karne ki zaroorat nahi."
+    )
+    st.write(f"Total scenes: {len(st.session_state['scenes'])}")
+
+    for index, scene in enumerate(st.session_state["scenes"]):
+        with st.container(border=True):
+            st.markdown(f"**Scene {index + 1}**")
+            st.write(scene["text"])
+            st.caption("Automatic visual keywords")
+            st.code(scene["kw"], language=None)
+
+    if st.button("Video banao", type="primary"):
+        api_key = get_pexels_key()
+
+        if not api_key:
+            st.error(
+                "Pexels API key nahi mili. Streamlit Secrets mein "
+                "PEXELS_KEY add karo."
+            )
+        else:
+            progress = st.progress(0)
+
+            try:
+                with st.spinner(
+                    "Video ban raha hai. Thoda waqt lag sakta hai..."
+                ):
+                    output, work_dir = render_video(
+                        st.session_state["scenes"],
+                        SIZES[video_format],
+                        VOICES[voice_label],
+                        api_key,
+                        progress,
+                    )
+
+                st.success("Video ready hai!")
+                st.video(output)
+
+                with open(output, "rb") as video_file:
+                    st.download_button(
+                        "Download MP4",
+                        data=video_file.read(),
+                        file_name="anz_script_video.mp4",
+                        mime="video/mp4",
+                    )
+
+            except Exception as error:
+                st.error(f"Video generate nahi hua: {error}")
+                st.info("Error aaye toh screenshot bhejo.")
 als Pexels stock footage se aayenge; AI-generated video nahi.")
     st.caption("Long scripts supported hain, lekin free server par bahut lambi rendering timeout ho sakti hai.")
 
