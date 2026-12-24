@@ -318,7 +318,8 @@ if st.session_state.get("scenes"):
                 st.error(f"Video generate nahi hua: {error}")
                 st.info(
                     "Pehle 2–4 scenes se test karo. Agar error aaye, uska screenshot bhejo."
-                )           except Exception:
+                )  
+            except Exception:
                 pass
 
         for clip in source_clips:
