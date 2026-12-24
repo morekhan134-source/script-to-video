@@ -318,33 +318,7 @@ if st.session_state.get("scenes"):
                 st.error(f"Video generate nahi hua: {error}")
                 st.info(
                     "Pehle 2–4 scenes se test karo. Agar error aaye, uska screenshot bhejo."
-                )  
-            except Exception:
-                pass
-
-        for clip in source_clips:
-            try:
-                clip.close()
-            except Exception:
-                pass
-
-        for audio in audio_files:
-            try:
-                audio.close()
-            except Exception:
-                pass
-
-
-st.title("🎬 ANZ Script to Video Studio")
-st.caption(
-    "Script paste karo, scenes aur visual keywords automatically banao, "
-    "phir MP4 export karo."
-)
-
-with st.sidebar:
-    st.header("Video settings")
-    video_format = st.selectbox("Video format", list(SIZES.keys()))
-    voice_label = st.selectbox("Voice", list(VOICES.keys()))
+                )label = st.selectbox("Voice", list(VOICES.keys()))
     st.caption("Male voice only. Captions aur background music nahi hain.")
     st.caption("Visuals Pexels stock footage se aayenge; AI-generated video nahi.")
     st.caption(
