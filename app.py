@@ -318,7 +318,8 @@ if st.session_state.get("scenes"):
                 st.error(f"Video generate nahi hua: {error}")
                 st.info(
                     "Pehle 2–4 scenes se test karo. Agar error aaye, uska screenshot bhejo."
-                )label = st.selectbox("Voice", list(VOICES.keys()))
+                )
+                label = st.selectbox("Voice", list(VOICES.keys()))
     st.caption("Male voice only. Captions aur background music nahi hain.")
     st.caption("Visuals Pexels stock footage se aayenge; AI-generated video nahi.")
     st.caption(
