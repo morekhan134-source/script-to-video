@@ -1,12 +1,9 @@
 import os
 import re
-import asyncio
 import tempfile
-import subprocess
 import requests
 import streamlit as st
 import edge_tts
-import imageio_ffmpeg
 
 from moviepy import (
     VideoFileClip,
@@ -15,11 +12,7 @@ from moviepy import (
     vfx,
 )
 
-st.set_page_config(
-    page_title="ANZ Script to Video Studio",
-    page_icon="🎬",
-    layout="wide",
-)
+st.set_page_config(page_title="Script to Video", page_icon="🎬", layout="wide")
 
 SIZES = {
     "YouTube Long (16:9)": (1280, 720),
@@ -33,49 +26,12 @@ VOICES = {
     "English (UK) male": "en-GB-RyanNeural",
 }
 
-STOP_WORDS = set("""
-a an the and or but if of to in on at for with from by as is are was were be been being
-this that these those it its i me my we our you your he she they them their his her
-so then than too very can could should would will just not no yes do does did have has had
-there here where when while during across around into over under about after before
+STOP = set("""a an the and or but if of to in on at for with from by as is are was were be been being
+this that these those it its i me my we our you your he she they them their his her so then than too
+very can could should would will just not no yes do does did have has had
 ye yeh woh wo hai hain tha thi the ho hota hoti ka ki ke ko se me mein par pe aur ya bhi
 to toh nahi kya kyun kyu jab tab jo koi kuch bahut hum tum aap main mera meri tera teri
-raha rahi rahe karna karo kar kiya gaya gayi liye lie
-""".split())
-
-TOPIC_RULES = [
-    (("atlantis", "underwater city", "lost civilization"), "ancient underwater city ruins ocean archaeology"),
-    (("plato", "ancient greek", "greece", "athens"), "ancient Greece ruins stone columns archaeological site"),
-    (("death valley",), "Death Valley California desert landscape"),
-    (("bermuda triangle",), "Bermuda Triangle stormy ocean aerial view"),
-    (("california", "desert"), "California desert mountains aerial landscape"),
-    (("desert",), "wide desert landscape sand dunes"),
-    (("salt flat", "salt flats"), "vast white salt flats mountain landscape"),
-    (("mountain", "mountains"), "dramatic mountain range aerial landscape"),
-    (("ocean", "sea", "water", "underwater"), "wide ocean waves underwater aerial view"),
-    (("storm", "stormy"), "dramatic storm clouds over ocean"),
-    (("forest", "woods"), "dense green forest aerial view"),
-    (("waterfall",), "large waterfall flowing through nature"),
-    (("volcano", "eruption"), "volcano eruption smoke island landscape"),
-    (("space", "planet", "universe"), "outer space planets stars cinematic view"),
-    (("city", "cities", "capital"), "ancient city aerial architecture"),
-    (("abandoned", "empty town"), "abandoned town empty streets"),
-    (("ice", "frozen", "glacier"), "icy glacier frozen landscape"),
-    (("river",), "winding river aerial landscape"),
-    (("canyon",), "deep canyon dramatic aerial landscape"),
-    (("cave",), "mysterious cave interior rock formations"),
-    (("island",), "remote island aerial ocean view"),
-    (("night sky", "stars"), "night sky stars time lapse"),
-    (("heat", "hot", "temperature", "summer"), "extreme summer heat desert sun"),
-    (("tourist", "visitors", "travel"), "scenic landscape travel destination"),
-    (("scientist", "research", "archaeologist"), "archaeologist underwater research diving equipment"),
-    (("ship", "ships", "harbor", "harbors"), "ancient sailing ship harbor ocean"),
-    (("plane", "aircraft"), "airplane flying above clouds"),
-    (("earthquake", "flood", "floods"), "earthquake ocean tsunami waves natural disaster"),
-    (("building", "buildings", "palace", "palaces"), "ancient stone palace architecture ruins"),
-    (("wall", "walls", "bridge", "bridges"), "ancient stone walls bridge architecture"),
-    (("mine", "mining", "coal"), "underground coal mine tunnel"),
-]
+raha rahi rahe karna karo kar kiya gaya gayi liye lie""".split())
 
 
 def get_pexels_key():
@@ -90,38 +46,32 @@ def split_scenes(script):
     lines = [line.strip() for line in script.splitlines() if line.strip()]
     scenes = []
     for line in lines:
-        parts = re.split(r"(?<=[.!?\u0964])\s+", line)
-        scenes.extend(part.strip() for part in parts if part.strip())
+        scenes.extend(
+            part.strip()
+            for part in re.split(r"(?<=[.!?\u0964])\s+", line)
+            if part.strip()
+        )
     return scenes
 
 
-def make_visual_keywords(sentence):
-    lower = sentence.lower()
-    for phrases, visual_query in TOPIC_RULES:
-        if any(phrase in lower for phrase in phrases):
-            return visual_query
-
-    words = re.findall(r"[a-z]{3,}", lower)
-    words = [word for word in words if word not in STOP_WORDS]
-    unique = []
+def keywords(text, count=4):
+    words = re.findall(r"[A-Za-z]{3,}", text.lower())
+    words = [word for word in words if word not in STOP]
+    words.sort(key=len, reverse=True)
+    result = []
     for word in words:
-        if word not in unique:
-            unique.append(word)
-
-    return (" ".join(unique[:5]) + " landscape") if unique else "nature landscape scenic view"
+        if word not in result:
+            result.append(word)
+    return " ".join(result[:count]) or "landscape nature"
 
 
 def get_clip(query, index, portrait, api_key, work_dir):
     headers = {"Authorization": api_key}
     orientation = "portrait" if portrait else "landscape"
-    search_terms = [
-        query,
-        " ".join(query.split()[:3]),
-        "ocean landscape" if "ocean" in query else "nature landscape",
-    ]
+    queries = [query, query.split()[0] if query.split() else "nature", "nature"]
     videos = []
 
-    for search_term in dict.fromkeys(search_terms):
+    for search_term in queries:
         response = requests.get(
             "https://api.pexels.com/videos/search",
             headers=headers,
@@ -138,17 +88,17 @@ def get_clip(query, index, portrait, api_key, work_dir):
             break
 
     if not videos:
-        raise RuntimeError(f'Pexels par "{query}" ke liye video nahi mila.')
+        raise RuntimeError(
+            f'Pexels par "{query}" ke liye video nahi mila. Visual keywords badal kar try karo.'
+        )
 
     video_files = videos[0].get("video_files", [])
     if not video_files:
         raise RuntimeError("Pexels result mein downloadable video file nahi mili.")
 
-    suitable = [item for item in video_files if item.get("width", 0) >= 700]
-    chosen = (
-        min(suitable, key=lambda item: item.get("width", 99999))
-        if suitable
-        else max(video_files, key=lambda item: item.get("width", 0))
+    suitable = [f for f in video_files if f.get("width", 0) >= 700]
+    chosen = min(suitable, key=lambda f: f.get("width", 99999)) if suitable else max(
+        video_files, key=lambda f: f.get("width", 0)
     )
 
     video_url = chosen.get("link")
@@ -157,93 +107,18 @@ def get_clip(query, index, portrait, api_key, work_dir):
 
     response = requests.get(video_url, timeout=120)
     response.raise_for_status()
+    path = os.path.join(work_dir, f"clip_{index}.mp4")
 
-    raw_path = os.path.join(work_dir, f"raw_clip_{index}.mp4")
-    clean_path = os.path.join(work_dir, f"clip_{index}.mp4")
-
-    with open(raw_path, "wb") as file:
+    with open(path, "wb") as file:
         file.write(response.content)
 
-    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    command = [
-        ffmpeg,
-        "-y",
-        "-loglevel", "error",
-        "-i", raw_path,
-        "-an",
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-threads", "2",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        clean_path,
-    ]
-
-    result = subprocess.run(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-
-    if (
-        result.returncode != 0
-        or not os.path.exists(clean_path)
-        or os.path.getsize(clean_path) == 0
-    ):
-        details = result.stderr[-1200:] if result.stderr else "Unknown FFmpeg error"
-        raise RuntimeError(f"Downloaded clip ko MP4 mein convert nahi kar paye: {details}")
-
-    return clean_path
-
-
-
-async def save_voice_async(text, path, voice_name):
-    communicator = edge_tts.Communicate(
-        text,
-        voice_name,
-        rate="+0%",
-        volume="+0%",
-    )
-    await communicator.save(path)
+    return path
 
 
 def make_voice(text, index, voice_name, work_dir):
-    import time
-
     path = os.path.join(work_dir, f"voice_{index}.mp3")
-
-    voices_to_try = [voice_name]
-
-    # English male backup voice
-    if voice_name == "en-US-GuyNeural":
-        voices_to_try.append("en-GB-RyanNeural")
-
-    last_error = None
-
-    for voice in voices_to_try:
-        for attempt in range(4):
-            try:
-                if os.path.exists(path):
-                    os.remove(path)
-
-                asyncio.run(
-                    save_voice_async(text, path, voice)
-                )
-
-                if os.path.exists(path) and os.path.getsize(path) > 1000:
-                    return path
-
-                raise RuntimeError("Audio file empty hai.")
-
-            except Exception as error:
-                last_error = error
-                time.sleep(2 + attempt * 3)
-
-    raise RuntimeError(
-        f"Voice service baar-baar fail hui. Last error: {last_error}"
-    )
-
+    edge_tts.Communicate(text, voice_name).save_sync(path)
+    return path
 
 
 def fit_clip(clip, size):
@@ -265,7 +140,7 @@ def fit_clip(clip, size):
 
 
 def render_video(scenes, size, voice_name, api_key, progress_bar):
-    work_dir = tempfile.mkdtemp(prefix="anz_script_video_")
+    work_dir = tempfile.mkdtemp(prefix="script_video_")
     parts = []
     audio_files = []
     source_clips = []
@@ -274,10 +149,7 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
     try:
         for index, scene in enumerate(scenes):
             audio_path = make_voice(
-                scene["text"],
-                index,
-                voice_name,
-                work_dir,
+                scene["text"], index, voice_name, work_dir
             )
             audio = AudioFileClip(audio_path)
             audio_files.append(audio)
@@ -289,11 +161,14 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
                 api_key,
                 work_dir,
             )
-            source = VideoFileClip(video_path, audio=False)
+
+            source = VideoFileClip(video_path).without_audio()
             source_clips.append(source)
 
             if source.duration < audio.duration:
-                visual = source.with_effects([vfx.Loop(duration=audio.duration)])
+                visual = source.with_effects([
+                    vfx.Loop(duration=audio.duration)
+                ])
             else:
                 visual = source.subclipped(0, audio.duration)
 
@@ -303,8 +178,147 @@ def render_video(scenes, size, voice_name, api_key, progress_bar):
             progress_bar.progress((index + 1) / len(scenes))
 
         final_clip = concatenate_videoclips(parts, method="compose")
-        output_path = os.path.join(work_dir, "anz_script_video.mp4")
-        temp_audio = os.path.join(work_dir, "anz_temp_audio.m4a")
+
+        output_path = os.path.join(work_dir, "video.mp4")
+
+        final_clip.write_videofile(
+            output_path,
+            fps=24,
+            codec="libx264",
+            audio_codec="aac",
+            logger=None,
+        )
+
+        return output_path, work_dir
+
+    except Exception:
+        raise
+
+    finally:
+        if final_clip:
+            try:
+                final_clip.close()
+            except Exception:
+                pass
+
+        for clip in source_clips:
+            try:
+                clip.close()
+            except Exception:
+                pass
+
+        for audio in audio_files:
+            try:
+                audio.close()
+            except Exception:
+                pass
+
+
+st.title("🎬 Script to Video Studio")
+st.caption("Script paste karo, scenes check karo aur MP4 video banao.")
+
+with st.sidebar:
+    st.header("Video settings")
+    video_format = st.selectbox("Video format", list(SIZES.keys()))
+    voice_label = st.selectbox("Voice", list(VOICES.keys()))
+    st.caption("Is version mein captions aur background music nahi hain.")
+
+script = st.text_area(
+    "Apna script yahan paste karo",
+    height=220,
+    placeholder="Har sentence ko alag line mein likho...",
+)
+
+if st.button("Scenes banao", type="secondary"):
+    if not script.strip():
+        st.warning("Pehle apna script paste karo.")
+    else:
+        scene_texts = split_scenes(script)
+
+        if len(scene_texts) > 20:
+            st.warning("Free server ke liye pehle 20 scenes tak test karo.")
+            scene_texts = scene_texts[:20]
+
+        st.session_state["scenes"] = [
+            {"text": item, "kw": keywords(item)}
+            for item in scene_texts
+        ]
+
+if st.session_state.get("scenes"):
+    st.subheader("Scenes aur visual keywords check karo")
+    st.caption(
+        "Agar visual match nahi hota, keywords English mein badlo. "
+        'Example: "abandoned town", "desert road", "stormy ocean".'
+    )
+
+    updated_scenes = []
+
+    for index, scene in enumerate(st.session_state["scenes"]):
+        col1, col2 = st.columns([5, 2])
+
+        scene_text = col1.text_area(
+            f"Scene {index + 1}",
+            value=scene["text"],
+            key=f"scene_text_{index}",
+            height=90,
+        )
+
+        visual_keywords = col2.text_input(
+            "Visual keywords",
+            value=scene["kw"],
+            key=f"scene_kw_{index}",
+        )
+
+        updated_scenes.append({
+            "text": scene_text.strip(),
+            "kw": visual_keywords.strip(),
+        })
+
+    st.session_state["scenes"] = updated_scenes
+
+    if st.button("Video banao", type="primary"):
+        api_key = get_pexels_key()
+
+        if not api_key:
+            st.error(
+                "Pexels API key nahi mili. Streamlit Secrets mein PEXELS_KEY add karo."
+            )
+
+        elif not any(scene["text"] for scene in updated_scenes):
+            st.error("Scenes mein text add karo.")
+
+        elif any(not scene["kw"] for scene in updated_scenes):
+            st.error("Har scene ke visual keywords bharna zaroori hai.")
+
+        else:
+            progress = st.progress(0)
+
+            try:
+                with st.spinner("Video ban raha hai. Thoda waqt lag sakta hai..."):
+                    output, work_dir = render_video(
+                        updated_scenes,
+                        SIZES[video_format],
+                        VOICES[voice_label],
+                        api_key,
+                        progress,
+                    )
+
+                st.success("Video ready hai!")
+                st.video(output)
+
+                with open(output, "rb") as video_file:
+                    st.download_button(
+                        "Download MP4",
+                        data=video_file.read(),
+                        file_name="script_video.mp4",
+                        mime="video/mp4",
+                    )
+
+            except Exception as error:
+                st.error(f"Video generate nahi hua: {error}")
+                st.info(
+                    "Pehle 2–4 scenes se test karo. Agar error aaye, uska screenshot bhejo."
+                )nz_temp_audio.m4a")
 
         final_clip.write_videofile(
             output_path,
