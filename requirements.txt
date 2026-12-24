@@ -1,7 +1,6 @@
-
 streamlit
 edge-tts
-moviepy==2.1.2
+moviepy
 requests
 Pillow
 numpy
